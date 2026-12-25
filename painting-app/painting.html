@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1">
+  <title>Finger Paint</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      font-family: 'Segoe UI', sans-serif;
+    }
+
+    #canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    /* A stamp while it pops in. Fingers go straight through to the canvas. */
+    .stamp {
+      position: fixed;
+      pointer-events: none;
+    }
+
+    /* The one button for the child: press it and the painting is gone. Top left,
+       away from where a hand or arm rests. */
+    #erase-button {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      width: 72px; /* 16 mm on the Z13 */
+      height: 72px;
+      padding: 11px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(0,0,0,0.12), 0 3px 8px rgba(0,0,0,0.3);
+      z-index: 10; /* over popping stamps, under the parent panel */
+      touch-action: none;
+    }
+
+    /* Panel overlay */
+    #panel-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      touch-action: none;
+    }
+
+    #panel {
+      background: #2a2a2a;
+      color: #fff;
+      border-radius: 16px;
+      padding: 24px;
+      max-width: 580px; /* all ten colors on one row, so nothing needs scrolling */
+      width: 90%;
+      max-height: 90vh;
+      overflow-y: auto;
+      touch-action: none;
+    }
+
+    #panel h2 {
+      text-align: center;
+      margin-bottom: 20px;
+      font-size: 1.3rem;
+      font-weight: 600;
+    }
+
+    .control-group {
+      margin-bottom: 14px; /* tight enough that every row fits without scrolling */
+      touch-action: none;
+    }
+
+    .control-group label {
+      display: block;
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #aaa;
+      margin-bottom: 10px;
+      touch-action: none;
+    }
+
+    .swatch-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      touch-action: none;
+    }
+
+    .swatch {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 3px solid transparent;
+      cursor: pointer;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+
+    .swatch.selected {
+      border-color: #fff;
+    }
+
+    .size-row { height: 64px; align-items: center; } /* room for the L preview */
+
+    .toggle-row, .size-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      touch-action: none;
+    }
+
+    .toggle, .size-btn, .stamp-btn, .sound-btn {
+      min-height: 44px;
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      border: none;
+      background: #3a3a3a;
+      color: #ccc;
+      font-size: 0.95rem;
+      font-family: inherit;
+      touch-action: none;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .toggle.active, .size-btn.active, .stamp-btn.active, .sound-btn.active {
+      background: #5b8dee;
+      color: #fff;
+    }
+
+    .action-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      touch-action: none;
+    }
+
+    .action-btn {
+      flex: 1;
+      min-height: 48px;
+      min-width: 80px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      border: none;
+      background: #3a3a3a;
+      color: #ccc;
+      font-size: 0.95rem;
+      font-family: inherit;
+      touch-action: none;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .action-btn:hover {
+      background: #4a4a4a;
+    }
+
+    .action-btn.danger {
+      background: #c0392b;
+      color: #fff;
+    }
+
+    #size-preview {
+      margin-left: 20px;
+      align-self: center;
+      border-radius: 50%;
+      background: #fff;
+    }
+  </style>
+<style>#exit, #btn-exit { display: none !important; }</style>
+<script>
+// Only in the shared copy: the mouse plays like a finger, and the Esc key opens and closes the parent panel.
+// (On our own tablet a mouse click opens the panel instead, so this file is never part of those games.)
+(() => {
+  const panel = () => document.querySelector('#panel, #panel-overlay');
+  const open = () => { const p = panel(); return !!p && getComputedStyle(p).display !== 'none'; };
+  let on = null, forPanel = false;           // `on` is what the mouse button went down on
+  const finger = (type, e) => {
+    const touch = { identifier: 999, target: on, clientX: e.clientX, clientY: e.clientY, pageX: e.pageX, pageY: e.pageY, screenX: e.screenX, screenY: e.screenY, radiusX: 1, radiusY: 1, force: 1 };
+    const event = new Event(type, { bubbles: true, cancelable: true }), still = type === 'touchend' ? [] : [touch];
+    Object.assign(event, { touches: still, targetTouches: still, changedTouches: [touch] });
+    on.dispatchEvent(event);
+  };
+  const lift = e => { if (on) { finger('touchend', e); on = null; } };
+  addEventListener('mousedown', e => {
+    if (forPanel || open()) return;          // in the panel the mouse is a mouse
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.button === 0 && !on) { on = e.target; finger('touchstart', e); }
+  }, true);
+  addEventListener('mousemove', e => { if (on) e.buttons & 1 ? finger('touchmove', e) : lift(e); }, true);
+  addEventListener('mouseup', e => { if (e.button === 0) lift(e); }, true);
+  addEventListener('keydown', e => {
+    const p = panel();
+    if (e.key !== 'Escape' || e.repeat || !p) return;
+    if (on) { finger('touchend', { clientX: 0, clientY: 0 }); on = null; }
+    forPanel = true;                         // a click on the game opens the panel; a click beside the panel closes it
+    (open() ? p : document.querySelector('canvas')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    forPanel = false;
+  });
+})();
+</script>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div id="erase-button">
+    <svg viewBox="0 0 48 48">
+      <g transform="rotate(-38 24 21)">
+        <rect x="6" y="11" width="36" height="20" rx="5" fill="#ff7eb0"/>
+        <path d="M20 11h17a5 5 0 0 1 5 5v10a5 5 0 0 1 -5 5h-17z" fill="#4d8df0"/>
+      </g>
+      <path d="M14 44h26" stroke="#b5b5b5" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+  </div>
+
+  <div id="panel-overlay" style="display:none;">
+    <div id="panel">
+      <h2>Parent Controls</h2>
+
+      <div class="control-group">
+        <label>Background</label>
+        <div id="bg-colors" class="swatch-row"></div>
+      </div>
+
+      <div class="control-group">
+        <label>Brush Color</label>
+        <div class="toggle-row">
+          <button data-color-mode="rainbow" class="toggle active">Rainbow</button>
+          <button data-color-mode="flowing" class="toggle">Flowing Rainbow</button>
+          <button data-color-mode="fixed" class="toggle">Fixed</button>
+        </div>
+        <div id="brush-colors" class="swatch-row" style="display:none; margin-top:10px;"></div>
+      </div>
+
+      <div class="control-group">
+        <label>Brush Size</label>
+        <div class="size-row">
+          <button data-size="12" class="size-btn">S</button>
+          <button data-size="32" class="size-btn active">M</button>
+          <button data-size="64" class="size-btn">L</button>
+          <div id="size-preview"></div>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label>Tap Stamps</label>
+        <div class="toggle-row">
+          <button data-stamp="off" class="stamp-btn active">Off</button>
+          <button data-stamp="mix" class="stamp-btn">Mix</button>
+          <button data-stamp="star" class="stamp-btn">Star</button>
+          <button data-stamp="heart" class="stamp-btn">Heart</button>
+          <button data-stamp="flower" class="stamp-btn">Flower</button>
+          <button data-stamp="paw" class="stamp-btn">Paw</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label>Sound</label>
+        <div class="toggle-row">
+          <button data-sound="pops" class="sound-btn active">Pops</button>
+          <button data-sound="musical" class="sound-btn">Musical</button>
+          <button data-sound="off" class="sound-btn">Off</button>
+        </div>
+      </div>
+
+      <div class="control-group action-row">
+        <button id="btn-undo" class="action-btn">Undo</button>
+        <button id="btn-clear" class="action-btn">Clear</button>
+        <button id="btn-save" class="action-btn">Save</button>
+      </div>
+
+      <div class="control-group action-row" style="margin-bottom:0;">
+        <button id="btn-games" class="action-btn">All Games</button>
+        <button id="btn-exit" class="action-btn" style="background:#8b0000;color:#fff;">Exit Kiosk</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Touch lockdown -- global safety net
+    document.addEventListener('contextmenu', e => e.preventDefault());
+    document.addEventListener('selectstart', e => e.preventDefault());
+    document.addEventListener('dragstart', e => e.preventDefault());
+    document.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+    document.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+
+    // Canvas setup
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    // The canvas holds only paint. The background is a page color behind it, so
+    // changing it never touches the painting.
+    let bgColor = '#ffffff';
+
+    function setBackground(color) {
+      bgColor = color;
+      document.body.style.backgroundColor = color;
+    }
+    setBackground(bgColor);
+
+    // Draw at the screen's real resolution; everything below uses page pixels.
+    const SCALE = window.devicePixelRatio || 1;
+
+    // The canvas only ever grows, so turning the tablet never crops the painting.
+    function resizeCanvas() {
+      const w = Math.max(canvas.width, Math.round(window.innerWidth * SCALE));
+      const h = Math.max(canvas.height, Math.round(window.innerHeight * SCALE));
+      if (canvas.width === w && canvas.height === h) return;
+      const saved = canvasReady ? copyOf(canvas) : null;
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.width = w / SCALE + 'px';
+      canvas.style.height = h / SCALE + 'px';
+      // Resizing resets all of this.
+      if (saved) ctx.drawImage(saved, 0, 0);
+      ctx.scale(SCALE, SCALE);
+      ctx.lineCap = 'round';
+      canvasReady = true;
+    }
+
+    // Copies stay on the graphics chip, so they are quick enough to take mid-play.
+    function copyOf(source, reuse) {
+      const copy = reuse || document.createElement('canvas');
+      copy.width = source.width; // also wipes a reused one
+      copy.height = source.height;
+      copy.getContext('2d').drawImage(source, 0, 0);
+      return copy;
+    }
+
+    let canvasReady = false;
+    canvas.width = canvas.height = 0;
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    // Drawing state
+    let brushSize = 32; // medium: about as wide as a small fingertip on the Z13
+    let hueCounter = 0;
+    const GOLDEN_ANGLE = 37.5;
+    // 'rainbow': each finger gets its own color. 'flowing': the color changes
+    // along the stroke. 'fixed': always fixedColor.
+    let colorMode = 'rainbow';
+    let fixedColor = '#ff0000';
+    let panelOpen = false;
+
+    // Active touch tracking: Map of touch.identifier ->
+    // { lastX, lastY, midX, midY, soundX, soundY, color, hue, painting, stamped }
+    // hue is null unless the color flows. painting is false while a finger might
+    // still be a tap that places a stamp.
+    const activeTouches = new Map();
+
+    // Sound state
+    let audioCtx = null;
+    let soundMode = 'pops'; // 'pops', 'musical', 'off'
+
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playPop(y, volume) {
+      if (soundMode === 'off' || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      // Y position affects pitch: top of screen = higher, bottom = lower
+      const normalizedY = 1 - (y / window.innerHeight); // 0 at bottom, 1 at top
+      const baseFreq = 250 + normalizedY * 300; // 250-550 Hz range
+
+      osc.frequency.setValueAtTime(baseFreq, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.5, audioCtx.currentTime + 0.08);
+
+      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+
+      osc.start(audioCtx.currentTime);
+      osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    // Pentatonic scale frequencies (C4-A5 range)
+    const PENTATONIC = [261.63, 293.66, 329.63, 392.00, 440.00,
+                        523.25, 587.33, 659.25, 783.99, 880.00];
+
+    function noteAt(x) {
+      const index = Math.floor(x / window.innerWidth * PENTATONIC.length);
+      return Math.max(0, Math.min(index, PENTATONIC.length - 1));
+    }
+
+    function playNote(x, volume) {
+      if (soundMode === 'off' || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.frequency.setValueAtTime(PENTATONIC[noteAt(x)], audioCtx.currentTime);
+      osc.type = 'triangle'; // softer than default sine
+
+      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+
+      osc.start(audioCtx.currentTime);
+      osc.stop(audioCtx.currentTime + 0.15);
+    }
+
+    function playSound(x, y) {
+      if (soundMode === 'pops') playPop(y, 0.15);
+      else if (soundMode === 'musical') playNote(x, 0.12);
+    }
+
+    // While a finger drags: a pop every so often, or a note each time it crosses
+    // into the next one. Quieter than a tap, and never a wall of noise.
+    const DRAG_SOUND_GAP = 45; // ms, shared by all fingers
+    let lastDragSound = 0;
+
+    function playDragSound(state, x, y) {
+      const travelled = Math.hypot(x - state.soundX, y - state.soundY);
+      if (soundMode === 'musical') {
+        if (noteAt(x) === noteAt(state.soundX) && travelled < 160) return;
+      } else if (travelled < 90) return;
+      const now = performance.now();
+      if (now - lastDragSound < DRAG_SOUND_GAP) return;
+      lastDragSound = now;
+      state.soundX = x;
+      state.soundY = y;
+      if (soundMode === 'pops') playPop(y, 0.07);
+      else if (soundMode === 'musical') playNote(x, 0.07);
+    }
+
+    // Stamps: with these on, a tap places a shape and a drag still paints.
+    let stampMode = 'off'; // 'off', 'mix', or a name from STAMPS
+    let nextInMix = 0;
+    const TAP_SLOP = 14; // page pixels (3 mm) a small finger may slip and still tap
+    const HOLD_TIME = 400; // ms; a finger resting this long gets its stamp early
+
+    // Each shape is drawn around 0,0, where the finger is, and is about 100 wide.
+    // Each also covers the dot of paint the finger has already made there.
+    const STAMP_BOX = 150; // room for the edge, and for turning
+    const STAMPS = {
+      star: new Path2D('M0 -40L12.3 -17L38 -12.4L20 6.5L23.5 32.4L0 21L-23.5 32.4L-20 6.5L-38 -12.4L-12.3 -17Z'),
+      heart: new Path2D('M0 36C-16 25 -42 8 -42 -14C-42 -30 -31 -38 -20 -38C-10 -38 -3 -32 0 -24' +
+                        'C3 -32 10 -38 20 -38C31 -38 42 -30 42 -14C42 8 16 25 0 36Z'),
+      flower: ovals([0, 0, 20, 20], ...[0, 1, 2, 3, 4, 5].map(i =>
+        [24 * Math.sin(i * Math.PI / 3), -24 * Math.cos(i * Math.PI / 3), 14, 14])),
+      paw: ovals([0, 0, 23, 18], [-39, -24, 8, 11, -0.4], [-15, -45, 8, 12, -0.1],
+                 [15, -45, 8, 12, 0.1], [39, -24, 8, 11, 0.4])
+    };
+
+    function ovals(...list) {
+      const path = new Path2D();
+      for (const [x, y, rx, ry, turn = 0] of list) {
+        const one = new Path2D();
+        one.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2);
+        path.addPath(one);
+      }
+      return path;
+    }
+
+    function stampPicture(name, state, size) {
+      const picture = document.createElement('canvas');
+      picture.width = picture.height = Math.round(size * SCALE);
+      const pic = picture.getContext('2d');
+      pic.scale(picture.width / STAMP_BOX, picture.height / STAMP_BOX);
+      pic.translate(STAMP_BOX / 2, STAMP_BOX / 2);
+      pic.rotate((Math.random() - 0.5) * 0.5); // a little crooked, like a real stamp
+      pic.lineJoin = 'round';
+
+      let color = state.color;
+      if (state.hue !== null) {
+        color = pic.createLinearGradient(-40, -20, 40, 20);
+        for (let i = 0; i <= 6; i++) color.addColorStop(i / 6, hueColor(state.hue + i * 50));
+      }
+      // A white edge, so a stamp shows up on top of paint, then the shape.
+      pic.strokeStyle = '#ffffff';
+      pic.lineWidth = 16;
+      pic.stroke(STAMPS[name]);
+      pic.strokeStyle = pic.fillStyle = color;
+      pic.lineWidth = 8;
+      pic.stroke(STAMPS[name]);
+      pic.fill(STAMPS[name]);
+      if (name === 'flower') {
+        pic.fillStyle = '#fff3b0';
+        pic.beginPath();
+        pic.arc(0, 0, 13, 0, Math.PI * 2);
+        pic.fill();
+      }
+      return picture;
+    }
+
+    // A stamp pops in on top of the canvas, then becomes part of the painting.
+    const poppingStamps = new Set();
+
+    function placeStamp(state) {
+      const names = Object.keys(STAMPS);
+      const name = stampMode === 'mix' ? names[nextInMix++ % names.length] : stampMode;
+      const picture = stampPicture(name, state, (50 + brushSize * 2) * STAMP_BOX / 100);
+      const size = picture.width / SCALE;
+      // On whole screen pixels, so it does not shift when it joins the painting.
+      const left = Math.round((state.lastX - size / 2) * SCALE) / SCALE;
+      const top = Math.round((state.lastY - size / 2) * SCALE) / SCALE;
+      picture.className = 'stamp';
+      picture.style.cssText = `left:${left}px;top:${top}px;width:${size}px;height:${size}px`;
+      document.body.appendChild(picture);
+      const stamp = { picture, left, top, size };
+      poppingStamps.add(stamp);
+      picture.animate({ transform: ['scale(0.25)', 'scale(1.2)', 'scale(0.94)', 'scale(1)'] },
+        { duration: 320, easing: 'ease-out' }).onfinish = () => settleStamp(stamp);
+    }
+
+    function drawStamp(context, { picture, left, top, size }) {
+      context.drawImage(picture, left, top, size, size);
+    }
+
+    function settleStamp(stamp) {
+      if (!poppingStamps.delete(stamp)) return;
+      drawStamp(ctx, stamp);
+      stamp.picture.remove();
+    }
+
+    // The parent's choices survive closing the game. The painting does not.
+    const SETTINGS_KEY = 'finger-paint-settings';
+
+    function saveSettings() {
+      localStorage.setItem(SETTINGS_KEY,
+        JSON.stringify({ bgColor, brushSize, colorMode, fixedColor, stampMode, soundMode }));
+    }
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+      if (saved) {
+        ({ brushSize, colorMode, fixedColor, stampMode = 'off', soundMode } = saved);
+        setBackground(saved.bgColor);
+      }
+    } catch (e) {} // unreadable: play with the defaults
+
+    // Undo: each entry is the painting as it was BEFORE one stroke (or clear).
+    const undoHistory = [];
+    const MAX_UNDO = 20;
+    let blank = true; // nothing painted since the last clear
+
+    function saveSnapshot() {
+      const oldest = undoHistory.length >= MAX_UNDO ? undoHistory.shift() : null;
+      const copy = copyOf(canvas, oldest);
+      const copyCtx = copy.getContext('2d');
+      copyCtx.scale(SCALE, SCALE);
+      for (const stamp of poppingStamps) drawStamp(copyCtx, stamp);
+      undoHistory.push(copy);
+    }
+
+    function wipe() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function undo() {
+      const before = undoHistory.pop();
+      if (!before) return;
+      blank = false;
+      wipe();
+      ctx.drawImage(before, 0, 0, before.width / SCALE, before.height / SCALE);
+    }
+
+    function clearCanvas() {
+      if (blank) return; // pressing it over and over must not use up the undo steps
+      poppingStamps.forEach(settleStamp);
+      saveSnapshot(); // so a clear can be undone
+      wipe();
+      blank = activeTouches.size === 0; // a finger still down goes on painting
+    }
+
+    function saveCanvas() {
+      // What is on screen: background plus paint.
+      const picture = document.createElement('canvas');
+      picture.width = Math.round(window.innerWidth * SCALE);
+      picture.height = Math.round(window.innerHeight * SCALE);
+      const pic = picture.getContext('2d');
+      pic.fillStyle = bgColor;
+      pic.fillRect(0, 0, picture.width, picture.height);
+      pic.drawImage(canvas, 0, 0);
+
+      const link = document.createElement('a');
+      const now = new Date();
+      const ts = now.getFullYear() + '-' +
+        String(now.getMonth()+1).padStart(2,'0') + '-' +
+        String(now.getDate()).padStart(2,'0') + '-' +
+        String(now.getHours()).padStart(2,'0') +
+        String(now.getMinutes()).padStart(2,'0');
+      link.download = 'painting-' + ts + '.png';
+      link.href = picture.toDataURL('image/png');
+      link.click();
+    }
+
+    function hueColor(hue) {
+      return `hsl(${hue % 360}, 80%, 55%)`;
+    }
+
+    // Paint from where this stroke got to, on to x,y, bending through the finger's
+    // last spot. Curves keep fast swipes round, not jagged.
+    const HUE_PER_PIXEL = 0.7; // a whole rainbow every 500 or so page pixels
+    const FLOW_STEP = 3; // page pixels or so painted in one color; too short to see
+
+    function paintTo(state, x, y) {
+      const { midX, midY, lastX, lastY } = state;
+      ctx.lineWidth = brushSize;
+      if (state.hue === null) {
+        ctx.strokeStyle = state.color;
+        ctx.beginPath();
+        ctx.moveTo(midX, midY);
+        if (x === lastX && y === lastY) ctx.lineTo(x, y); // the end of a stroke
+        else ctx.quadraticCurveTo(lastX, lastY, x, y);
+        ctx.stroke();
+      } else {
+        // By distance, not by time, so the rainbow is the same at any speed.
+        const length = Math.hypot(lastX - midX, lastY - midY) + Math.hypot(x - lastX, y - lastY);
+        const pieces = Math.ceil(length / FLOW_STEP);
+        let fromX = midX, fromY = midY;
+        for (let i = 1; i <= pieces; i++) {
+          const t = i / pieces, u = 1 - t;
+          const toX = u * u * midX + 2 * u * t * lastX + t * t * x;
+          const toY = u * u * midY + 2 * u * t * lastY + t * t * y;
+          state.hue += HUE_PER_PIXEL * Math.hypot(toX - fromX, toY - fromY);
+          ctx.strokeStyle = hueColor(state.hue);
+          ctx.beginPath();
+          ctx.moveTo(fromX, fromY);
+          ctx.lineTo(toX, toY);
+          ctx.stroke();
+          fromX = toX;
+          fromY = toY;
+        }
+      }
+      state.midX = x;
+      state.midY = y;
+    }
+
+    // Touch handlers
+    function handleTouchStart(e) {
+      e.preventDefault();
+      ensureAudioContext();
+      if (panelOpen) return;
+      if (activeTouches.size === 0) saveSnapshot(); // one undo step per handful of fingers
+      blank = false;
+      for (const touch of e.changedTouches) {
+        // Advance hue per finger so simultaneous fingers get different colors
+        let color = fixedColor;
+        if (colorMode !== 'fixed') {
+          hueCounter = (hueCounter + GOLDEN_ANGLE) % 360;
+          color = hueColor(hueCounter);
+        }
+        const x = touch.clientX;
+        const y = touch.clientY;
+        const state = {
+          lastX: x, lastY: y, midX: x, midY: y, soundX: x, soundY: y, color,
+          hue: colorMode === 'flowing' ? hueCounter : null,
+          painting: stampMode === 'off', stamped: false
+        };
+        activeTouches.set(touch.identifier, state);
+        if (!state.painting) {
+          setTimeout(() => {
+            if (activeTouches.get(touch.identifier) !== state || state.painting) return;
+            state.stamped = true;
+            placeStamp(state);
+          }, HOLD_TIME);
+        }
+        // Draw a dot for single taps that don't produce a move event
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, brushSize / 2, 0, Math.PI * 2);
+        ctx.fill();
+        playSound(touch.clientX, touch.clientY);
+      }
+    }
+
+    function handleTouchMove(e) {
+      e.preventDefault();
+      if (panelOpen) return;
+      for (const touch of e.changedTouches) {
+        const state = activeTouches.get(touch.identifier);
+        if (!state) continue;
+        if (!state.painting) {
+          if (Math.hypot(touch.clientX - state.lastX, touch.clientY - state.lastY) < TAP_SLOP) continue;
+          state.painting = true; // a drag after all; nothing is lost, it starts from the dot
+        }
+        paintTo(state, (state.lastX + touch.clientX) / 2, (state.lastY + touch.clientY) / 2);
+        state.lastX = touch.clientX;
+        state.lastY = touch.clientY;
+        playDragSound(state, touch.clientX, touch.clientY);
+      }
+    }
+
+    function handleTouchEnd(e) {
+      e.preventDefault();
+      for (const touch of e.changedTouches) {
+        const state = activeTouches.get(touch.identifier);
+        if (!state) continue;
+        activeTouches.delete(touch.identifier);
+        if (state.painting) {
+          // Finish the last half step, out to where the finger lifted.
+          paintTo(state, state.lastX, state.lastY);
+        } else if (!state.stamped && e.type === 'touchend') {
+          placeStamp(state);
+        }
+      }
+    }
+
+    canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+    canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+
+    // The erase button works the moment it is touched. Only a finger that lands on
+    // it counts, so painting across it is safe. The mouse opens the panel, as anywhere.
+    const eraseButton = document.getElementById('erase-button');
+    eraseButton.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      ensureAudioContext();
+      if (panelOpen) return;
+      clearCanvas();
+      playSound(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      eraseButton.animate({ transform: ['scale(0.8)', 'scale(1.1)', 'scale(1)'] }, 250);
+    }, { passive: false });
+    eraseButton.addEventListener('mousedown', () => openPanel());
+
+    // -----------------------------------------------------------------------
+    // Parent Panel
+    // -----------------------------------------------------------------------
+
+    const COLOR_PALETTE = [
+      '#ffffff','#000000','#ff0000','#ff8800','#ffdd00',
+      '#00cc44','#0088ff','#8833ff','#ff44aa','#8b4513'
+    ];
+
+    const overlay = document.getElementById('panel-overlay');
+
+    // Swallow all touch on the overlay so painting can't happen through it
+    overlay.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+    overlay.addEventListener('touchmove',  (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+    overlay.addEventListener('touchend',   (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+
+    // Open panel on mouse click on canvas
+    canvas.addEventListener('mousedown', (e) => {
+      if (!panelOpen) {
+        openPanel();
+      }
+    });
+
+    // Click backdrop (outside panel) to close
+    overlay.addEventListener('mousedown', (e) => {
+      if (e.target === overlay) {
+        closePanel();
+      }
+    });
+
+    function openPanel() {
+      panelOpen = true;
+      activeTouches.clear(); // any finger still down stops painting
+      poppingStamps.forEach(settleStamp); // so undo, clear, and save see them
+      overlay.style.display = 'flex';
+      updatePanelState();
+    }
+
+    function closePanel() {
+      panelOpen = false;
+      overlay.style.display = 'none';
+    }
+
+    // Build background color swatches
+    const bgColorsContainer = document.getElementById('bg-colors');
+    COLOR_PALETTE.forEach(color => {
+      const swatch = document.createElement('div');
+      swatch.className = 'swatch';
+      swatch.style.backgroundColor = color;
+      swatch.dataset.color = color;
+      swatch.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        setBackground(color);
+        saveSettings();
+        updateBgSwatches();
+      });
+      bgColorsContainer.appendChild(swatch);
+    });
+
+    function updateBgSwatches() {
+      bgColorsContainer.querySelectorAll('.swatch').forEach(s => {
+        s.classList.toggle('selected', s.dataset.color === bgColor);
+      });
+    }
+
+    // Build brush color swatches
+    const brushColorsContainer = document.getElementById('brush-colors');
+    COLOR_PALETTE.forEach(color => {
+      const swatch = document.createElement('div');
+      swatch.className = 'swatch';
+      swatch.style.backgroundColor = color;
+      swatch.dataset.color = color;
+      swatch.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        fixedColor = color;
+        saveSettings();
+        updateBrushSwatches();
+      });
+      brushColorsContainer.appendChild(swatch);
+    });
+
+    function updateBrushSwatches() {
+      brushColorsContainer.querySelectorAll('.swatch').forEach(s => {
+        s.classList.toggle('selected', s.dataset.color === fixedColor);
+      });
+    }
+
+    // Brush color mode toggles
+    const colorModeButtons = document.querySelectorAll('[data-color-mode]');
+    colorModeButtons.forEach(btn => {
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        colorMode = btn.dataset.colorMode;
+        saveSettings();
+        updateColorMode();
+      });
+    });
+
+    function updateColorMode() {
+      colorModeButtons.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.colorMode === colorMode);
+      });
+      brushColorsContainer.style.display = colorMode === 'fixed' ? 'flex' : 'none';
+    }
+
+    // Brush size buttons
+    document.querySelectorAll('.size-btn').forEach(btn => {
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        brushSize = parseInt(btn.dataset.size);
+        saveSettings();
+        document.querySelectorAll('.size-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        updateSizePreview();
+      });
+    });
+
+    function updateSizePreview() {
+      const preview = document.getElementById('size-preview');
+      preview.style.width = preview.style.height = brushSize + 'px';
+    }
+
+    // Stamp buttons
+    const stampButtons = document.querySelectorAll('.stamp-btn');
+    stampButtons.forEach(btn => {
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        stampMode = btn.dataset.stamp;
+        saveSettings();
+        updateStampButtons();
+      });
+    });
+
+    function updateStampButtons() {
+      stampButtons.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.stamp === stampMode);
+      });
+    }
+
+    // Sound mode buttons
+    document.querySelectorAll('.sound-btn').forEach(btn => {
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        soundMode = btn.dataset.sound;
+        saveSettings();
+        document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    // Undo button
+    document.getElementById('btn-undo').addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      undo();
+    });
+
+    // Clear button with double-click confirmation
+    let clearPending = false;
+    let clearTimer = null;
+    const btnClear = document.getElementById('btn-clear');
+
+    btnClear.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      if (!clearPending) {
+        clearPending = true;
+        btnClear.textContent = 'Click again';
+        btnClear.classList.add('danger');
+        clearTimer = setTimeout(() => {
+          clearPending = false;
+          btnClear.textContent = 'Clear';
+          btnClear.classList.remove('danger');
+        }, 2000);
+      } else {
+        clearTimeout(clearTimer);
+        clearPending = false;
+        btnClear.textContent = 'Clear';
+        btnClear.classList.remove('danger');
+        clearCanvas();
+        closePanel();
+      }
+    });
+
+    // Save button
+    document.getElementById('btn-save').addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      saveCanvas();
+      closePanel();
+    });
+
+    // replace() keeps the window's history empty, so Exit can still close it.
+    document.getElementById('btn-games').addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      location.replace('../menu.html');
+    });
+
+    // Exit Kiosk button -- double-click confirmation like Clear
+    let exitPending = false;
+    let exitTimer = null;
+    const btnExit = document.getElementById('btn-exit');
+
+    btnExit.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      if (!exitPending) {
+        exitPending = true;
+        btnExit.textContent = 'Click again to exit';
+        exitTimer = setTimeout(() => {
+          exitPending = false;
+          btnExit.textContent = 'Exit Kiosk';
+        }, 2000);
+      } else {
+        clearTimeout(exitTimer);
+        window.close();
+      }
+    });
+
+    // Sync panel UI to current app state
+    function updatePanelState() {
+      // Background swatches
+      updateBgSwatches();
+
+      // Color mode toggles
+      updateColorMode();
+
+      // Brush color swatches
+      updateBrushSwatches();
+
+      // Brush size buttons
+      document.querySelectorAll('.size-btn').forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.dataset.size) === brushSize);
+      });
+
+      // Stamp buttons
+      updateStampButtons();
+
+      // Sound buttons
+      document.querySelectorAll('.sound-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.sound === soundMode);
+      });
+
+      // Size preview
+      updateSizePreview();
+
+      // Reset clear button state in case panel was closed mid-confirmation
+      clearPending = false;
+      if (clearTimer) clearTimeout(clearTimer);
+      btnClear.textContent = 'Clear';
+      btnClear.classList.remove('danger');
+
+      // Reset exit button state
+      exitPending = false;
+      if (exitTimer) clearTimeout(exitTimer);
+      btnExit.textContent = 'Exit Kiosk';
+    }
+  </script>
+</body>
+</html>

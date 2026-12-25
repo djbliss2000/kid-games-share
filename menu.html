@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+<title>Kid Games</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #12172b;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  }
+
+  /* The whole screen is the buttons: every spot belongs to some game. */
+  #games { display: grid; width: 100%; height: 100%; }
+  .game {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4vmin;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.28s ease-in, opacity 0.28s;
+  }
+  .game svg { width: 52vmin; max-width: 76%; max-height: 66%; animation: bob 3.6s ease-in-out infinite; }
+  .game:nth-child(even) svg { animation-delay: -1.8s; }
+  .game span { font-size: 5vmin; font-weight: 700; letter-spacing: -0.01em; }
+  .game.picked { transform: scale(1.12); z-index: 2; }
+  #games.going .game:not(.picked) { opacity: 0; }
+  @keyframes bob { 50% { transform: translateY(-1.6vmin) rotate(1.5deg); } }
+  @media (prefers-reduced-motion: reduce) { .game svg { animation: none; } }
+
+  /* Mouse only. Fingers go straight through it to the game underneath. */
+  #exit {
+    position: fixed;
+    right: 16px; bottom: 16px;
+    z-index: 5;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: rgba(0,0,0,0.55);
+    color: #fff;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  #exit:hover { background: #8b0000; }
+</style>
+<style>#exit, #btn-exit { display: none !important; }</style>
+<script>
+// Only in the shared copy: the mouse plays like a finger, and the Esc key opens and closes the parent panel.
+// (On our own tablet a mouse click opens the panel instead, so this file is never part of those games.)
+(() => {
+  const panel = () => document.querySelector('#panel, #panel-overlay');
+  const open = () => { const p = panel(); return !!p && getComputedStyle(p).display !== 'none'; };
+  let on = null, forPanel = false;           // `on` is what the mouse button went down on
+  const finger = (type, e) => {
+    const touch = { identifier: 999, target: on, clientX: e.clientX, clientY: e.clientY, pageX: e.pageX, pageY: e.pageY, screenX: e.screenX, screenY: e.screenY, radiusX: 1, radiusY: 1, force: 1 };
+    const event = new Event(type, { bubbles: true, cancelable: true }), still = type === 'touchend' ? [] : [touch];
+    Object.assign(event, { touches: still, targetTouches: still, changedTouches: [touch] });
+    on.dispatchEvent(event);
+  };
+  const lift = e => { if (on) { finger('touchend', e); on = null; } };
+  addEventListener('mousedown', e => {
+    if (forPanel || open()) return;          // in the panel the mouse is a mouse
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.button === 0 && !on) { on = e.target; finger('touchstart', e); }
+  }, true);
+  addEventListener('mousemove', e => { if (on) e.buttons & 1 ? finger('touchmove', e) : lift(e); }, true);
+  addEventListener('mouseup', e => { if (e.button === 0) lift(e); }, true);
+  addEventListener('keydown', e => {
+    const p = panel();
+    if (e.key !== 'Escape' || e.repeat || !p) return;
+    if (on) { finger('touchend', { clientX: 0, clientY: 0 }); on = null; }
+    forPanel = true;                         // a click on the game opens the panel; a click beside the panel closes it
+    (open() ? p : document.querySelector('canvas')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    forPanel = false;
+  });
+})();
+</script>
+</head>
+<body>
+
+<div id="games"></div>
+<div id="exit">Exit to Windows</div>
+
+<script>
+// ============================================================
+// THE GAMES -- to add one, add a block here. Nothing else to change.
+// ============================================================
+const GAMES = [
+  {
+    name: 'Finger Paint',
+    file: 'painting-app/painting.html',
+    background: '#fff3d6', text: '#3b2a55',
+    art: `<svg viewBox="0 0 200 200">
+      <g fill="none" stroke-width="25" stroke-linecap="round">
+        <path d="M76 126 L46 78" stroke="#ff5d5d"/>
+        <path d="M91 114 L80 42" stroke="#ffb02e"/>
+        <path d="M112 114 L117 34" stroke="#3ec46d"/>
+        <path d="M130 122 L152 58" stroke="#3f8cff"/>
+        <path d="M134 156 L176 124" stroke="#ff7ac0"/>
+      </g>
+      <path d="M64 128 C64 100 144 98 144 130 C144 174 128 190 104 190 C80 190 64 168 64 128Z" fill="#8a4fff"/></svg>`
+  },
+  {
+    name: 'Air Hockey',
+    file: 'air-hockey/air-hockey.html',
+    background: '#1b2a4a', text: '#dfeaff',
+    art: `<svg viewBox="0 0 200 200">
+      <rect x="8" y="26" width="184" height="148" rx="26" fill="#12172b" stroke="#4f7bd0" stroke-width="7"/>
+      <path d="M100 30V170" stroke="#34507f" stroke-width="5"/>
+      <circle cx="100" cy="100" r="30" fill="none" stroke="#34507f" stroke-width="5"/>
+      <path d="M58 132 L128 84" stroke="#ffcf4a" stroke-width="16" stroke-linecap="round" opacity="0.28"/>
+      <circle cx="132" cy="80" r="23" fill="#ffcf4a"/><circle cx="125" cy="73" r="7" fill="#fff3c4"/>
+      <circle cx="50" cy="66" r="19" fill="#ff5d7a"/><circle cx="44" cy="60" r="6" fill="#ffc9d3"/>
+      <circle cx="154" cy="138" r="17" fill="#43d6a0"/><circle cx="149" cy="133" r="5" fill="#cbf7e6"/></svg>`
+  },
+  {
+    // The one farm in the menu: a built copy, so work on the source never changes what she plays.
+    // Refresh it: python farm/build.py farm-big farm/farm-big-play.html
+    // The first, smaller farm is still in farm/farm.html, just not shown here.
+    name: 'Big Farm',
+    file: 'farm/farm-big-play.html',
+    background: '#cfe3b4', text: '#4a3a22',
+    art: `<svg viewBox="0 0 200 200">
+      <circle cx="30" cy="66" r="19" fill="#ffd45c"/>
+      <path d="M0 150 C40 122 84 128 112 138 C146 150 176 134 200 128 V200 H0Z" fill="#8fae4e"/>
+      <g transform="translate(14 32) scale(0.86 0.84)">
+        <path d="M46 92 L100 42 L154 92 V160 H46Z" fill="#c4553d"/>
+        <path d="M36 96 L100 34 L164 96" fill="none" stroke="#7c3b2a" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="100" cy="80" r="11" fill="#fff3da"/>
+        <path d="M74 160 V106 H126 V160Z" fill="#8e3a2b"/>
+        <path d="M74 160 V106 H126 V160Z M74 106 L126 160 M126 106 L74 160" fill="none" stroke="#fff3da" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M100 162 C92 176 126 182 116 200 H70 C62 182 90 178 88 162Z" fill="#ecd3a0"/>
+      </g>
+      <!-- Santa hat: the Christmas edition. Delete this group after the holidays -->
+      <g transform="rotate(-9 100 62)">
+        <path d="M66 60 C70 30 88 8 112 8 C136 8 150 24 153 44 C142 34 134 33 128 36 C131 44 133 52 134 60Z" fill="#e02c3c"/>
+        <path d="M128 36 C131 44 133 52 134 60 H116 C119 48 122 41 128 36Z" fill="#b81c2c"/>
+        <rect x="56" y="52" width="88" height="21" rx="10.5" fill="#fff"/>
+        <circle cx="154" cy="50" r="12" fill="#fff"/>
+      </g></svg>`
+  }
+];
+
+// Touch lockdown
+for (const type of ['contextmenu', 'selectstart', 'dragstart'])
+  document.addEventListener(type, e => e.preventDefault());
+for (const type of ['touchstart', 'touchmove', 'touchend'])
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+
+const grid = document.getElementById('games');
+let going = false;
+
+function play(game, tile) {
+  if (going) return;
+  going = true;
+  grid.classList.add('going');
+  tile.classList.add('picked');
+  // replace() keeps the window's history empty, which is what lets a game's
+  // Exit button close the window.
+  setTimeout(() => location.replace(game.file), 260);
+}
+
+for (const game of GAMES) {
+  const tile = document.createElement('div');
+  tile.className = 'game';
+  tile.style.background = game.background;
+  tile.style.color = game.text;
+  tile.innerHTML = game.art;
+  const label = document.createElement('span');
+  label.textContent = game.name;
+  tile.append(label);
+  // On touchSTART: small fingers drag and rarely make a clean tap.
+  tile.addEventListener('touchstart', () => play(game, tile), { passive: false });
+  tile.addEventListener('mousedown', () => play(game, tile));
+  grid.append(tile);
+}
+
+function layout() {
+  const shape = innerWidth / innerHeight;
+  let best = { size: 0, cols: 1 };
+  for (let cols = 1; cols <= GAMES.length; cols++) {
+    const rows = Math.ceil(GAMES.length / cols);
+    const size = Math.min(shape / cols, 1 / rows);
+    if (size > best.size) best = { size, cols };
+  }
+  grid.style.gridTemplateColumns = `repeat(${best.cols}, 1fr)`;
+  // A last row with room left over goes to the last game, so no spot on the screen does nothing.
+  const left = GAMES.length % best.cols;
+  grid.lastElementChild.style.gridColumn = left ? `span ${best.cols - left + 1}` : '';
+}
+addEventListener('resize', layout);
+layout();
+
+const exit = document.getElementById('exit');
+exit.addEventListener('mousedown', () => window.close());
+exit.addEventListener('touchstart', e => {
+  const t = e.changedTouches[0];
+  exit.style.pointerEvents = 'none';
+  const under = document.elementFromPoint(t.clientX, t.clientY);
+  exit.style.pointerEvents = '';
+  const i = [...grid.children].indexOf(under && under.closest('.game'));
+  if (i >= 0) play(GAMES[i], grid.children[i]);
+}, { passive: false });
+</script>
+</body>
+</html>
